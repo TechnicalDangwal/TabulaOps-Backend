@@ -1,3 +1,4 @@
+import path from 'path';
 import { v2 as cloudinary } from 'cloudinary';
 import { env } from '../../config/env.js';
 import { ServiceUnavailableError } from '../../utils/errors.js';
@@ -69,6 +70,7 @@ export class CloudinaryStorageProvider extends StorageProviderInterface {
         uploadOptions.public_id = publicId;
       }
       if (fileName) {
+        uploadOptions.filename_override = path.basename(fileName);
         uploadOptions.context = `original_filename=${encodeURIComponent(fileName)}`;
       }
 

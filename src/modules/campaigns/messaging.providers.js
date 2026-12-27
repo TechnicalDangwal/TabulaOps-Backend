@@ -161,6 +161,56 @@ function normalizePhoneNumber(rawPhone) {
   return String(rawPhone || '').replace(/[^\d+]/g, '').trim();
 }
 
+function sanitizeTemplateValue(value) {
+  return String(value ?? '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/ {2,}/g, ' ')
+    .trim();
+}
+
+export function buildTwilioWhatsAppPayload({
+  from,
+  to,
+  message,
+  contentSid = '',
+  contentVariables = '',
+}) {
+  const params = new URLSearchParams({ From: from, To: to });
+  const trimmedSid = String(contentSid || '').trim();
+
+  if (trimmedSid) {
+    params.set('ContentSid', trimmedSid);
+    const rawVars = String(contentVariables || '').trim();
+    if (rawVars) {
+      try {
+        const parsed = JSON.parse(rawVars);
+        if (parsed && typeof parsed === 'object' && Object.keys(parsed).length > 0) {
+          const resolved = Object.fromEntries(
+            Object.entries(parsed).map(([key, val]) => [
+              key,
+              typeof val === 'string' && val.includes('{{message}}')
+                ? sanitizeTemplateValue(val.replace(/\{\{message\}\}/g, sanitizeTemplateValue(message)))
+                : val,
+            ])
+          );
+          params.set('ContentVariables', JSON.stringify(resolved));
+        }
+      } catch {
+        params.set('ContentVariables', rawVars);
+      }
+    } else {
+      const cleaned = sanitizeTemplateValue(message);
+      if (cleaned) {
+        params.set('ContentVariables', JSON.stringify({ 1: cleaned }));
+      }
+    }
+    return params;
+  }
+
+  params.set('Body', message);
+  return params;
+}
+
 export async function sendWhatsAppMessage({ to, message }) {
   if (!env.isWhatsAppConfigured) {
     return {
@@ -189,10 +239,12 @@ export async function sendWhatsAppMessage({ to, message }) {
         : `whatsapp:${env.TWILIO_WHATSAPP_FROM}`;
 
       const authHeader = Buffer.from(`${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`).toString('base64');
-      const body = new URLSearchParams({
-        From: fromFormatted,
-        To: toFormatted,
-        Body: message,
+      const body = buildTwilioWhatsAppPayload({
+        from: fromFormatted,
+        to: toFormatted,
+        message,
+        contentSid: env.TWILIO_CONTENT_SID,
+        contentVariables: env.TWILIO_CONTENT_VARIABLES,
       });
 
       const response = await fetch(

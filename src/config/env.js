@@ -66,6 +66,8 @@ const envSchema = z.object({
   TWILIO_ACCOUNT_SID: z.string().optional().default(''),
   TWILIO_AUTH_TOKEN: z.string().optional().default(''),
   TWILIO_WHATSAPP_FROM: z.string().optional().default(''),
+  TWILIO_CONTENT_SID: z.string().optional().default(''),
+  TWILIO_CONTENT_VARIABLES: z.string().optional().default(''),
 
   MIGRATION_BATCH_SIZE: z.coerce.number().int().positive().max(2000).default(250),
   MIGRATION_FILE_CONCURRENCY: z.coerce.number().int().positive().max(10).default(3),

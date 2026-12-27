@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeNextRunAt, renderTemplate } from '../../src/modules/campaigns/campaign.service.js';
+import { buildTwilioWhatsAppPayload } from '../../src/modules/campaigns/messaging.providers.js';
 
 describe('Campaign Template & Scheduler', () => {
   it('renders recipient placeholders and custom dataset variables', () => {
@@ -29,5 +30,52 @@ describe('Campaign Template & Scheduler', () => {
 
   it('returns null for ONCE schedule', () => {
     expect(computeNextRunAt({ scheduleType: 'ONCE' })).toBeNull();
+  });
+
+  it('builds free-form Body payload when TWILIO_CONTENT_SID is not set', () => {
+    const params = buildTwilioWhatsAppPayload({
+      from: 'whatsapp:+17372508034',
+      to: 'whatsapp:+916304769730',
+      message: 'Hello world',
+    });
+    expect(params.get('Body')).toBe('Hello world');
+    expect(params.get('ContentSid')).toBeNull();
+  });
+
+  it('builds ContentSid payload without Body and strips newlines from auto variables', () => {
+    const params = buildTwilioWhatsAppPayload({
+      from: 'whatsapp:+17372508034',
+      to: 'whatsapp:+916304769730',
+      message: 'Hi Priya,\n\nYour update is ready.',
+      contentSid: 'HX1234567890abcdef',
+    });
+    expect(params.get('Body')).toBeNull();
+    expect(params.get('ContentSid')).toBe('HX1234567890abcdef');
+    expect(JSON.parse(params.get('ContentVariables'))).toEqual({
+      1: 'Hi Priya, Your update is ready.',
+    });
+  });
+
+  it('respects explicit TWILIO_CONTENT_VARIABLES JSON with {{message}} replacement and empty object omission', () => {
+    const params = buildTwilioWhatsAppPayload({
+      from: 'whatsapp:+17372508034',
+      to: 'whatsapp:+916304769730',
+      message: 'Line 1\nLine 2',
+      contentSid: 'HX1234567890abcdef',
+      contentVariables: '{"1":"Priya","2":"{{message}}"}',
+    });
+    expect(JSON.parse(params.get('ContentVariables'))).toEqual({
+      1: 'Priya',
+      2: 'Line 1 Line 2',
+    });
+
+    const staticParams = buildTwilioWhatsAppPayload({
+      from: 'whatsapp:+17372508034',
+      to: 'whatsapp:+916304769730',
+      message: 'Ignored',
+      contentSid: 'HX1234567890abcdef',
+      contentVariables: '{}',
+    });
+    expect(staticParams.get('ContentVariables')).toBeNull();
   });
 });

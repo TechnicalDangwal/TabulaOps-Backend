@@ -3,6 +3,7 @@ import multer from 'multer';
 import { z } from 'zod';
 import { prisma } from '../../config/prisma.js';
 import { env } from '../../config/env.js';
+import { logger } from '../../config/logger.js';
 import { asyncHandler } from '../../middlewares/asyncHandler.js';
 import { hasPermission, requireAuth, requirePermission } from '../../middlewares/auth.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
@@ -126,19 +127,31 @@ router.post(
       throw new BadRequestError('Only PDF documents are supported for OCR extraction.', 'PDF_REQUIRED');
     }
 
-    // Store in Cloudinary when configured; otherwise create PENDING metadata asset so embedded extraction still works locally
+    // Store in Cloudinary when configured; if cloud storage rejects the upload (e.g. PDF policy),
+    // record the asset metadata and still run OCR extraction on the uploaded buffer.
     let fileAsset;
+    let storageWarning = null;
     const providerStatus = storageService.getProviderStatus();
     if (providerStatus.configured) {
-      const uploaded = await storageService.uploadBufferAsset({
-        buffer: req.file.buffer,
-        originalFileName: req.file.originalname,
-        declaredMimeType: 'application/pdf',
-        uploadedById: req.user.id,
-        folder: `${env.CLOUDINARY_UPLOAD_FOLDER}/ocr-documents`,
-      });
-      fileAsset = uploaded.asset;
-    } else {
+      try {
+        const uploaded = await storageService.uploadBufferAsset({
+          buffer: req.file.buffer,
+          originalFileName: req.file.originalname,
+          declaredMimeType: 'application/pdf',
+          uploadedById: req.user.id,
+          folder: `${env.CLOUDINARY_UPLOAD_FOLDER}/ocr-documents`,
+        });
+        fileAsset = uploaded.asset;
+      } catch (err) {
+        logger.warn(
+          { err, fileName: req.file.originalname, httpCode: err?.http_code },
+          'Cloud storage rejected PDF during OCR upload; proceeding with in-memory extraction'
+        );
+        storageWarning = 'PDF was processed directly because cloud file storage rejected the upload.';
+      }
+    }
+
+    if (!fileAsset) {
       fileAsset = await prisma.fileAsset.create({
         data: {
           originalFileName: req.file.originalname,
@@ -147,9 +160,10 @@ router.post(
           fileExtension: 'pdf',
           resourceType: 'raw',
           storageProvider: providerStatus.provider,
-          processingStatus: 'PENDING',
+          processingStatus: storageWarning ? 'FAILED' : 'PENDING',
           uploadedById: req.user.id,
-          errorMessage: 'Cloudinary not configured; extracted locally from staged upload.',
+          errorMessage:
+            storageWarning || 'Cloud file storage is not configured; extracted directly from uploaded file.',
         },
       });
     }
