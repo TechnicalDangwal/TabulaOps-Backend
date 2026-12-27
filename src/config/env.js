@@ -49,7 +49,9 @@ const envSchema = z.object({
 
   REDIS_URL: z.string().optional().default(''),
 
-  // Campaign Email (SMTP) & WhatsApp Providers
+  // Campaign Email (SMTP or HTTPS API: Brevo / Resend — HTTPS works on Render Free Tier!)
+  BREVO_API_KEY: z.string().optional().default(''),
+  RESEND_API_KEY: z.string().optional().default(''),
   SMTP_HOST: z.string().optional().default(''),
   SMTP_PORT: z.coerce.number().int().positive().default(587),
   SMTP_SECURE: booleanString.default(false),
@@ -107,7 +109,11 @@ export function validateEnv(rawEnv = process.env) {
       data.CLOUDINARY_CLOUD_NAME && data.CLOUDINARY_API_KEY && data.CLOUDINARY_API_SECRET
     ),
     isRedisConfigured: Boolean(data.REDIS_URL),
-    isEmailConfigured: Boolean(data.SMTP_HOST && data.SMTP_USER && data.SMTP_PASS),
+    isEmailConfigured: Boolean(
+      data.BREVO_API_KEY ||
+        data.RESEND_API_KEY ||
+        (data.SMTP_HOST && data.SMTP_USER && data.SMTP_PASS)
+    ),
     isWhatsAppConfigured:
       data.WHATSAPP_PROVIDER === 'twilio'
         ? Boolean(data.TWILIO_ACCOUNT_SID && data.TWILIO_AUTH_TOKEN && data.TWILIO_WHATSAPP_FROM)

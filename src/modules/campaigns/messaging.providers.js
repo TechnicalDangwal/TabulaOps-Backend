@@ -19,11 +19,27 @@ function getEmailTransporter() {
   return smtpTransporter;
 }
 
+function parseSenderAddress(rawFrom = '') {
+  const match = String(rawFrom).match(/^\s*(.+?)\s*<\s*([^>]+)\s*>\s*$/);
+  if (match) {
+    return { name: match[1].trim().replace(/^["']|["']$/g, ''), email: match[2].trim() };
+  }
+  return { name: 'TabulaOps', email: String(rawFrom).trim() };
+}
+
 export function getMessagingStatus() {
+  const emailProvider = env.BREVO_API_KEY
+    ? 'brevo'
+    : env.RESEND_API_KEY
+      ? 'resend'
+      : env.SMTP_HOST && env.SMTP_USER && env.SMTP_PASS
+        ? 'smtp'
+        : null;
+
   return {
     email: {
-      configured: env.isEmailConfigured,
-      provider: env.isEmailConfigured ? 'smtp' : null,
+      configured: Boolean(emailProvider),
+      provider: emailProvider,
       from: env.SMTP_FROM || env.SMTP_USER || null,
     },
     whatsapp: {
@@ -34,22 +50,98 @@ export function getMessagingStatus() {
 }
 
 export async function sendEmailMessage({ to, subject, text, html }) {
+  const fromRaw = env.SMTP_FROM || env.SMTP_USER || '';
+  const finalSubject = subject || 'Notification from TabulaOps';
+  const finalHtml = html || String(text || '').replace(/\n/g, '<br/>');
+
+  // 1. Brevo HTTPS API (Port 443 — works on Render Free Tier, 300 free emails/day!)
+  if (env.BREVO_API_KEY) {
+    const sender = parseSenderAddress(fromRaw);
+    if (!sender.email) {
+      return {
+        status: 'FAILED',
+        provider: 'brevo',
+        errorMessage: 'Set SMTP_FROM (e.g. TabulaOps <you@domain.com>) for Brevo sender address.',
+      };
+    }
+    try {
+      const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+        method: 'POST',
+        headers: {
+          'api-key': env.BREVO_API_KEY,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          sender,
+          to: [{ email: to }],
+          subject: finalSubject,
+          textContent: text,
+          htmlContent: finalHtml,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        return {
+          status: 'FAILED',
+          provider: 'brevo',
+          errorMessage: data.message || `Email send failed (HTTP ${response.status})`,
+        };
+      }
+      return { status: 'SENT', provider: 'brevo', externalMessageId: data.messageId || null };
+    } catch (err) {
+      return { status: 'FAILED', provider: 'brevo', errorMessage: err.message || 'Brevo request failed' };
+    }
+  }
+
+  // 2. Resend HTTPS API (Port 443 — works on Render Free Tier, 3,000 free emails/month!)
+  if (env.RESEND_API_KEY) {
+    try {
+      const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${env.RESEND_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromRaw || 'TabulaOps <onboarding@resend.dev>',
+          to: [to],
+          subject: finalSubject,
+          text,
+          html: finalHtml,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        return {
+          status: 'FAILED',
+          provider: 'resend',
+          errorMessage: data.message || `Email send failed (HTTP ${response.status})`,
+        };
+      }
+      return { status: 'SENT', provider: 'resend', externalMessageId: data.id || null };
+    } catch (err) {
+      return { status: 'FAILED', provider: 'resend', errorMessage: err.message || 'Resend request failed' };
+    }
+  }
+
+  // 3. Fallback: Standard SMTP (local dev / paid servers allowing outbound ports 465/587)
   const transporter = getEmailTransporter();
   if (!transporter) {
     return {
       status: 'FAILED',
       provider: 'smtp',
-      errorMessage: 'Email sending is not set up yet. Configure SMTP_HOST, SMTP_USER, and SMTP_PASS on the server.',
+      errorMessage: 'Email sending is not set up yet. Add BREVO_API_KEY, RESEND_API_KEY, or SMTP settings on the server.',
     };
   }
 
   try {
     const info = await transporter.sendMail({
-      from: env.SMTP_FROM || env.SMTP_USER,
+      from: fromRaw,
       to,
-      subject: subject || 'Notification from TabulaOps',
+      subject: finalSubject,
       text,
-      html: html || text.replace(/\n/g, '<br/>'),
+      html: finalHtml,
     });
     return {
       status: 'SENT',
