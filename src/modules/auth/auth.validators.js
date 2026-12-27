@@ -50,8 +50,13 @@ export function setAuthCookies(res, { accessToken, refreshToken }) {
 }
 
 export function clearAuthCookies(res) {
-  res.clearCookie('access_token', { path: '/' });
-  res.clearCookie('refresh_token', { path: '/api/v1/auth' });
+  const base = {
+    httpOnly: true,
+    secure: env.COOKIE_SECURE || env.isProduction,
+    sameSite: env.COOKIE_SAME_SITE,
+  };
+  res.clearCookie('access_token', { ...base, path: '/' });
+  res.clearCookie('refresh_token', { ...base, path: '/api/v1/auth' });
 }
 
 export const passwordSchema = z
