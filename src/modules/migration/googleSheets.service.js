@@ -2,7 +2,30 @@ import { google } from 'googleapis';
 import { prisma } from '../../config/prisma.js';
 import { env } from '../../config/env.js';
 import { BadRequestError, ForbiddenError, NotFoundError, ServiceUnavailableError, UnauthorizedError } from '../../utils/errors.js';
+import { inspectExcelWorkbook, parseExcelSheet } from './spreadsheetParser.js';
 import { extractGoogleSpreadsheetId } from './urlClassifier.js';
+
+// Short-lived cache so Drive-hosted Excel (.xlsx) files are downloaded only once
+// across Fetch Tabs -> Analyze Selected Tab -> Start Migration.
+const driveExcelCache = new Map();
+const DRIVE_CACHE_TTL_MS = 5 * 60 * 1000;
+
+function isExcelInDriveError(err) {
+  const status = err?.code || err?.response?.status;
+  const gMsg = String(err?.response?.data?.error?.message || err?.message || '');
+  return status === 400 && /not supported for this document/i.test(gMsg);
+}
+
+async function getDriveExcelCached(userId, fileId, downloadFn) {
+  const key = `${userId}:${fileId}`;
+  const cached = driveExcelCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.data;
+  }
+  const data = await downloadFn();
+  driveExcelCache.set(key, { data, expiresAt: Date.now() + DRIVE_CACHE_TTL_MS });
+  return data;
+}
 
 async function getAuthorizedGoogleClient(userId) {
   if (!env.isGoogleConfigured) {
@@ -97,6 +120,24 @@ export const googleSheetsService = {
         fields: 'properties.title,sheets.properties(sheetId,title,gridProperties)',
       });
     } catch (err) {
+      if (isExcelInDriveError(err)) {
+        // Automatically fall back to reading .xlsx files stored in Google Drive via Drive API
+        const file = await getDriveExcelCached(userId, spreadsheetId, () =>
+          this.downloadDriveFile(userId, spreadsheetId)
+        );
+        const { sheets } = await inspectExcelWorkbook(file.buffer);
+        return {
+          spreadsheetId,
+          title: file.fileName.replace(/\.xlsx$/i, ''),
+          sheets: sheets.map((s, idx) => ({
+            sheetId: idx,
+            name: s.name,
+            rowCount: s.rowCount,
+            columnCount: s.columnCount,
+          })),
+          isDriveExcel: true,
+        };
+      }
       handleGoogleApiError(err);
     }
 
@@ -124,6 +165,13 @@ export const googleSheetsService = {
         valueRenderOption: 'FORMATTED_VALUE',
       });
     } catch (err) {
+      if (isExcelInDriveError(err)) {
+        const file = await getDriveExcelCached(userId, spreadsheetId, () =>
+          this.downloadDriveFile(userId, spreadsheetId)
+        );
+        const parsed = await parseExcelSheet(file.buffer, worksheetName);
+        return { headers: parsed.headers, rows: parsed.rows };
+      }
       handleGoogleApiError(err);
     }
 
