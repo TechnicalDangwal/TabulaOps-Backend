@@ -89,6 +89,33 @@ enum DocumentStatus {
   FAILED
 }
 
+enum CampaignChannel {
+  EMAIL
+  WHATSAPP
+  BOTH
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  ACTIVE
+  PAUSED
+  COMPLETED
+  FAILED
+}
+
+enum CampaignScheduleType {
+  ONCE
+  INTERVAL
+  MONTHLY
+}
+
+enum CampaignDeliveryStatus {
+  SENT
+  FAILED
+  SKIPPED
+}
+
 // ---------------------------------------------------------------------------
 // Identity & Dynamic RBAC
 // ---------------------------------------------------------------------------
@@ -137,6 +164,7 @@ model User {
   documentsOwned         Document[]               @relation("DocumentOwner")
   ocrJobsCreated         OcrJob[]                 @relation("OcrJobCreator")
   ocrResultsReviewed     OcrResult[]              @relation("OcrReviewer")
+  campaignsOwned         Campaign[]               @relation("CampaignOwner")
 
   @@index([email])
   @@index([isActive, deletedAt])
@@ -654,6 +682,87 @@ model OcrResult {
   @@index([ocrJobId, pageNumber])
   @@index([documentId])
   @@map("ocr_results")
+}
+
+// ---------------------------------------------------------------------------
+// Campaigns (Scheduled Email & WhatsApp Messaging)
+// ---------------------------------------------------------------------------
+
+model Campaign {
+  id              String               @id @default(uuid())
+  name            String
+  description     String?
+  channel         CampaignChannel      @default(EMAIL)
+  status          CampaignStatus       @default(DRAFT)
+  datasetId       String?              @map("dataset_id")
+  nameColumnKey   String?              @map("name_column_key")
+  emailColumnKey  String?              @map("email_column_key")
+  phoneColumnKey  String?              @map("phone_column_key")
+  subject         String?
+  messageTemplate String               @map("message_template")
+  scheduleType    CampaignScheduleType @default(ONCE) @map("schedule_type")
+  intervalMinutes Int?                 @map("interval_minutes")
+  dayOfMonth      Int?                 @map("day_of_month")
+  sendTime        String?              @map("send_time")
+  maxRuns         Int?                 @map("max_runs")
+  totalRuns       Int                  @default(0) @map("total_runs")
+  totalSent       Int                  @default(0) @map("total_sent")
+  totalFailed     Int                  @default(0) @map("total_failed")
+  nextRunAt       DateTime?            @map("next_run_at")
+  lastRunAt       DateTime?            @map("last_run_at")
+  lastError       String?              @map("last_error")
+  ownerId         String               @map("owner_id")
+  createdAt       DateTime             @default(now()) @map("created_at")
+  updatedAt       DateTime             @updatedAt @map("updated_at")
+  deletedAt       DateTime?            @map("deleted_at")
+
+  owner      User                @relation("CampaignOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  recipients CampaignRecipient[]
+  logs       CampaignLog[]
+
+  @@index([status, nextRunAt])
+  @@index([ownerId])
+  @@index([deletedAt])
+  @@map("campaigns")
+}
+
+model CampaignRecipient {
+  id              String   @id @default(uuid())
+  campaignId      String   @map("campaign_id")
+  datasetRecordId String?  @map("dataset_record_id")
+  name            String?
+  email           String?
+  phone           String?
+  variables       Json?
+  isActive        Boolean  @default(true) @map("is_active")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  campaign Campaign      @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  logs     CampaignLog[]
+
+  @@index([campaignId, isActive])
+  @@map("campaign_recipients")
+}
+
+model CampaignLog {
+  id                String                 @id @default(uuid())
+  campaignId        String                 @map("campaign_id")
+  recipientId       String?                @map("recipient_id")
+  channel           CampaignChannel
+  toAddress         String                 @map("to_address")
+  subject           String?
+  message           String
+  status            CampaignDeliveryStatus
+  provider          String?
+  externalMessageId String?                @map("external_message_id")
+  errorMessage      String?                @map("error_message")
+  sentAt            DateTime               @default(now()) @map("sent_at")
+
+  campaign  Campaign           @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  recipient CampaignRecipient? @relation(fields: [recipientId], references: [id], onDelete: SetNull)
+
+  @@index([campaignId, sentAt])
+  @@map("campaign_logs")
 }
 
 // ---------------------------------------------------------------------------

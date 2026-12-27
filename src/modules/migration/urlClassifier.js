@@ -247,6 +247,8 @@ export function analyzeSpreadsheetData(headers = [], rows = []) {
         counts.videoUrls += 1;
       } else if (cellType === URL_CATEGORIES.GOOGLE_DRIVE) {
         counts.gdriveUrls += 1;
+        counts.filesRequiringUpload += 1;
+        fileCandidates += 1;
       } else if (cellType === URL_CATEGORIES.GOOGLE_SHEETS) {
         counts.gsheetUrls += 1;
       } else if (cellType === URL_CATEGORIES.WEBSITE) {

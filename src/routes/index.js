@@ -16,6 +16,7 @@ import dataRecordsRoutes from '../modules/data-management/dataRecords.routes.js'
 import fileManagementRoutes from '../modules/file-management/fileManagement.routes.js';
 import dataSharingRoutes from '../modules/data-sharing/dataSharing.routes.js';
 import ocrRoutes from '../modules/ocr/ocr.routes.js';
+import campaignsRoutes from '../modules/campaigns/campaigns.routes.js';
 import settingsRoutes from '../modules/settings/settings.routes.js';
 
 const router = Router();
@@ -54,6 +55,7 @@ router.use('/files', fileManagementRoutes);
 router.use('/documents', ocrRoutes);
 router.use('/ocr', ocrRoutes);
 router.use('/data-sharing', dataSharingRoutes);
+router.use('/campaigns', campaignsRoutes);
 router.use('/settings', settingsRoutes);
 
 export default router;

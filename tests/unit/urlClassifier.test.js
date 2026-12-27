@@ -60,7 +60,7 @@ describe('Intelligent Data Type & URL Classifier', () => {
     expect(result.summary.imageUrls).toBe(2);
     expect(result.summary.pdfUrls).toBe(1);
     expect(result.summary.gdriveUrls).toBe(1);
-    expect(result.summary.filesRequiringUpload).toBe(3); // 2 images + 1 PDF (NOT ordinary websites or Drive)
+    expect(result.summary.filesRequiringUpload).toBe(4); // 2 images + 1 PDF + 1 Google Drive file (NOT ordinary websites)
     expect(result.summary.warnings.length).toBeGreaterThan(0);
   });
 

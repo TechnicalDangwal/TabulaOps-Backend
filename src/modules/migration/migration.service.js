@@ -398,6 +398,16 @@ export const migrationService = {
                     rowNumber: rec.sourceRowNumber,
                     columnKey: col.key,
                     sourceUrl: cellVal,
+                    isGoogleDrive: false,
+                  });
+                } else if (urlInfo?.category === URL_CATEGORIES.GOOGLE_DRIVE && urlInfo.googleId) {
+                  fileTasks.push({
+                    recordId: rec.id,
+                    rowNumber: rec.sourceRowNumber,
+                    columnKey: col.key,
+                    sourceUrl: cellVal,
+                    isGoogleDrive: true,
+                    googleFileId: urlInfo.googleId,
                   });
                 } else if (urlInfo?.requiresReview) {
                   reviewLogs.push({
@@ -424,16 +434,55 @@ export const migrationService = {
         });
       }
 
-      // Process Cloudinary uploads with bounded concurrency
+      // Process Cloudinary uploads with bounded concurrency (both direct URLs & Google Drive files)
       if (fileTasks.length > 0) {
         await runWithConcurrency(fileTasks, env.MIGRATION_FILE_CONCURRENCY, async (task) => {
-          const result = await storageService.ingestFromExternalUrl({
-            sourceUrl: task.sourceUrl,
-            uploadedById: userId,
-            datasetId: dataset.id,
-            recordId: task.recordId,
-            columnName: task.columnKey,
-          });
+          let result;
+          if (task.isGoogleDrive) {
+            try {
+              const driveFile = await googleSheetsService.downloadDriveFile(userId, task.googleFileId);
+              if (driveFile.buffer.length > env.maxDownloadSizeBytes) {
+                throw new Error(`Google Drive file exceeds ${env.MAX_DOWNLOAD_SIZE_MB} MB limit`);
+              }
+              const uploaded = await storageService.uploadBufferAsset({
+                buffer: driveFile.buffer,
+                originalFileName: driveFile.fileName,
+                declaredMimeType: driveFile.mimeType,
+                uploadedById: userId,
+                datasetId: dataset.id,
+                recordId: task.recordId,
+                columnName: task.columnKey,
+                originalSourceUrl: task.sourceUrl,
+                folder: `${env.CLOUDINARY_UPLOAD_FOLDER}/migrations`,
+                idempotencyKey: sha256(`${dataset.id}:${task.sourceUrl}`),
+              });
+              result = { asset: uploaded.asset, status: uploaded.deduplicated ? 'deduplicated' : 'uploaded' };
+            } catch (driveErr) {
+              const failedAsset = await prisma.fileAsset.create({
+                data: {
+                  originalFileName: `drive-${task.googleFileId}`,
+                  originalSourceUrl: task.sourceUrl,
+                  storageProvider: 'cloudinary',
+                  accessMode: 'authenticated',
+                  datasetId: dataset.id,
+                  recordId: task.recordId,
+                  columnName: task.columnKey,
+                  uploadedById: userId,
+                  processingStatus: 'FAILED',
+                  errorMessage: driveErr.message || 'Failed to download/upload Google Drive file',
+                },
+              }).catch(() => null);
+              result = { asset: failedAsset, status: 'failed', error: driveErr.message };
+            }
+          } else {
+            result = await storageService.ingestFromExternalUrl({
+              sourceUrl: task.sourceUrl,
+              uploadedById: userId,
+              datasetId: dataset.id,
+              recordId: task.recordId,
+              columnName: task.columnKey,
+            });
+          }
 
           if (result.status === 'uploaded' || result.status === 'deduplicated') {
             filesUploaded += 1;

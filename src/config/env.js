@@ -49,6 +49,22 @@ const envSchema = z.object({
 
   REDIS_URL: z.string().optional().default(''),
 
+  // Campaign Email (SMTP) & WhatsApp Providers
+  SMTP_HOST: z.string().optional().default(''),
+  SMTP_PORT: z.coerce.number().int().positive().default(587),
+  SMTP_SECURE: booleanString.default(false),
+  SMTP_USER: z.string().optional().default(''),
+  SMTP_PASS: z.string().optional().default(''),
+  SMTP_FROM: z.string().optional().default(''),
+
+  WHATSAPP_PROVIDER: z.enum(['meta', 'twilio']).default('meta'),
+  WHATSAPP_PHONE_NUMBER_ID: z.string().optional().default(''),
+  WHATSAPP_ACCESS_TOKEN: z.string().optional().default(''),
+  WHATSAPP_API_VERSION: z.string().default('v21.0'),
+  TWILIO_ACCOUNT_SID: z.string().optional().default(''),
+  TWILIO_AUTH_TOKEN: z.string().optional().default(''),
+  TWILIO_WHATSAPP_FROM: z.string().optional().default(''),
+
   MIGRATION_BATCH_SIZE: z.coerce.number().int().positive().max(2000).default(250),
   MIGRATION_FILE_CONCURRENCY: z.coerce.number().int().positive().max(10).default(3),
   MAX_DOWNLOAD_SIZE_MB: z.coerce.number().int().positive().max(100).default(25),
@@ -91,6 +107,11 @@ export function validateEnv(rawEnv = process.env) {
       data.CLOUDINARY_CLOUD_NAME && data.CLOUDINARY_API_KEY && data.CLOUDINARY_API_SECRET
     ),
     isRedisConfigured: Boolean(data.REDIS_URL),
+    isEmailConfigured: Boolean(data.SMTP_HOST && data.SMTP_USER && data.SMTP_PASS),
+    isWhatsAppConfigured:
+      data.WHATSAPP_PROVIDER === 'twilio'
+        ? Boolean(data.TWILIO_ACCOUNT_SID && data.TWILIO_AUTH_TOKEN && data.TWILIO_WHATSAPP_FROM)
+        : Boolean(data.WHATSAPP_PHONE_NUMBER_ID && data.WHATSAPP_ACCESS_TOKEN),
     maxFileSizeBytes: data.CLOUDINARY_MAX_FILE_SIZE_MB * 1024 * 1024,
     maxDownloadSizeBytes: data.MAX_DOWNLOAD_SIZE_MB * 1024 * 1024,
   };

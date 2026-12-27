@@ -43,6 +43,11 @@ export const PERMISSIONS = {
 
   DATA_SHARING_MANAGE: 'DATA_SHARING_MANAGE',
 
+  CAMPAIGN_VIEW: 'CAMPAIGN_VIEW',
+  CAMPAIGN_CREATE: 'CAMPAIGN_CREATE',
+  CAMPAIGN_UPDATE: 'CAMPAIGN_UPDATE',
+  CAMPAIGN_DELETE: 'CAMPAIGN_DELETE',
+
   SETTINGS_VIEW: 'SETTINGS_VIEW',
   SETTINGS_UPDATE: 'SETTINGS_UPDATE',
 };
@@ -92,6 +97,11 @@ export const PERMISSION_DEFINITIONS = [
 
   { code: 'DATA_SHARING_MANAGE', name: 'Manage Data Sharing', module: 'Data Sharing', description: 'Grant, modify, and revoke dataset/record shares' },
 
+  { code: 'CAMPAIGN_VIEW', name: 'View Campaigns', module: 'Campaigns', description: 'View scheduled email and WhatsApp campaigns and delivery logs' },
+  { code: 'CAMPAIGN_CREATE', name: 'Create Campaigns', module: 'Campaigns', description: 'Create and schedule email and WhatsApp campaigns' },
+  { code: 'CAMPAIGN_UPDATE', name: 'Update Campaigns', module: 'Campaigns', description: 'Edit, pause, resume, and trigger campaigns' },
+  { code: 'CAMPAIGN_DELETE', name: 'Delete Campaigns', module: 'Campaigns', description: 'Delete campaigns' },
+
   { code: 'SETTINGS_VIEW', name: 'View Settings', module: 'Settings', description: 'View platform settings and integration status' },
   { code: 'SETTINGS_UPDATE', name: 'Update Settings', module: 'Settings', description: 'Modify platform policies and security settings' },
 ];
@@ -115,5 +125,6 @@ export const AUDIT_MODULES = {
   FILES: 'FILES',
   OCR: 'OCR',
   DATA_SHARING: 'DATA_SHARING',
+  CAMPAIGNS: 'CAMPAIGNS',
   SETTINGS: 'SETTINGS',
 };

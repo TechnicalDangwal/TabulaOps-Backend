@@ -5,6 +5,7 @@ import { connectDatabase, disconnectDatabase } from './config/prisma.js';
 import { jobQueue } from './jobs/queue.js';
 import { registerMigrationProcessor } from './modules/migration/migration.service.js';
 import { registerOcrProcessor } from './modules/ocr/ocr.service.js';
+import { startCampaignScheduler, stopCampaignScheduler } from './modules/campaigns/campaign.service.js';
 
 async function bootstrap() {
   if (env.DATABASE_URL) {
@@ -19,6 +20,7 @@ async function bootstrap() {
 
   await registerMigrationProcessor();
   await registerOcrProcessor();
+  startCampaignScheduler(30000);
 
   const app = createApp();
   const server = app.listen(env.PORT, () => {
@@ -38,6 +40,7 @@ async function bootstrap() {
   const gracefulShutdown = async (signal) => {
     logger.info({ signal }, 'Graceful shutdown initiated');
     server.close(async () => {
+      stopCampaignScheduler();
       await jobQueue.shutdown();
       await disconnectDatabase().catch(() => {});
       process.exit(0);
