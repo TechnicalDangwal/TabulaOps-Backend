@@ -7,7 +7,7 @@ import { asyncHandler } from '../../middlewares/asyncHandler.js';
 import { requireAuth, requirePermission } from '../../middlewares/auth.middleware.js';
 import { validate } from '../../middlewares/validate.middleware.js';
 import { AUDIT_MODULES, PERMISSIONS } from '../../constants/permissions.js';
-import { BadRequestError, NotFoundError } from '../../utils/errors.js';
+import { BadRequestError, ConflictError, ForbiddenError, NotFoundError } from '../../utils/errors.js';
 import { parsePagination } from '../../utils/pagination.js';
 import { sendCreated, sendPaginated, sendSuccess } from '../../utils/response.js';
 import { activityLogService } from '../activity-logs/activityLogs.service.js';
@@ -42,7 +42,7 @@ router.get(
         orderBy: { createdAt: 'desc' },
         include: {
           createdBy: { select: { id: true, fullName: true, email: true } },
-          dataset: { select: { id: true, name: true, rowCount: true } },
+          dataset: { select: { id: true, name: true, rowCount: true, deletedAt: true } },
         },
       }),
       prisma.migration.count({ where }),
@@ -67,7 +67,7 @@ router.get(
       where: { id: req.params.id },
       include: {
         createdBy: { select: { id: true, fullName: true, email: true } },
-        dataset: { select: { id: true, name: true, rowCount: true, columnCount: true } },
+        dataset: { select: { id: true, name: true, rowCount: true, columnCount: true, deletedAt: true } },
         logs: { orderBy: { createdAt: 'desc' }, take: 200 },
       },
     });
@@ -180,6 +180,37 @@ router.post(
       resourceId: migration.id,
     });
     return sendSuccess(res, { message: 'Cancellation requested', data: updated });
+  })
+);
+
+router.delete(
+  '/:id',
+  requirePermission(PERMISSIONS.MIGRATION_CREATE),
+  validate({ params: z.object({ id: z.string().uuid() }) }),
+  asyncHandler(async (req, res) => {
+    const migration = await prisma.migration.findUnique({ where: { id: req.params.id } });
+    if (!migration) throw new NotFoundError('Migration not found');
+    if (
+      !req.user.isSuperAdmin &&
+      !req.user.permissionSet.has(PERMISSIONS.DATASET_VIEW_ALL) &&
+      migration.createdById !== req.user.id
+    ) {
+      throw new ForbiddenError('You can only delete your own migration history entries.');
+    }
+    if (['QUEUED', 'PROCESSING'].includes(migration.status)) {
+      throw new ConflictError('Cancel the running import before deleting it from history.');
+    }
+
+    await prisma.migration.delete({ where: { id: migration.id } });
+    await activityLogService.logFromRequest(req, {
+      action: 'MIGRATION_HISTORY_DELETED',
+      module: AUDIT_MODULES.MIGRATION,
+      resourceType: 'Migration',
+      resourceId: migration.id,
+      beforeValue: { sourceName: migration.sourceName, status: migration.status, importedRows: migration.importedRows },
+    });
+
+    return sendSuccess(res, { message: 'Import history entry removed' });
   })
 );
 
