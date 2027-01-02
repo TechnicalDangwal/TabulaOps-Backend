@@ -2,21 +2,9 @@ import { BadRequestError } from '../../utils/errors.js';
 import { formatNext } from '../datasets/sequence.js';
 import { reconcile } from './premium.js';
 
-const aliases = [
-  ['policy number','policy no','policy id','beema number','पॉलिसी नंबर'],
-  ['insured name','name','insured','customer name','grahak naam','grahak ka naam','ग्राहक नाम'],
-  ['vehicle registration','vehicle r no','registration no','gadi number','गाड़ी नंबर'],
-  ['net premium','net amount','premium before tax'],
-  ['gross premium','total amount','total payable','premium including gst'],
-  ['expiry date','exp date','khatam tarikh','valid till'],
-];
-const normalize = label => String(label).toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu,'');
-function meaning(label) {
-  const key = normalize(label);
-  return aliases.find(group => group.some(item => normalize(item) === key))?.[0] ?? key;
-}
+import { meaning, matchColumn } from './columnMatch.js';
 
-export function projectPolicy(columns,pages,overrides,saved = []) {
+export function projectPolicy(columns,pages,overrides,saved = [],samples = {}) {
   const fields = new Map();
   const facts = new Map();
   for (const page of pages) {
@@ -31,6 +19,7 @@ export function projectPolicy(columns,pages,overrides,saved = []) {
       fields.get(label).pages.push(page.pageNumber);
     }
   }
+  const unresolved = [];
   let identity = null;
   const input = {};
   const row = {};
@@ -39,9 +28,14 @@ export function projectPolicy(columns,pages,overrides,saved = []) {
   for (const field of fields.values()) {
     const fact = meaning(field.label);
     if (['net premium','gross premium','cgst','sgst','utgst','igst','gst','totalgst'].includes(fact)) financial[fact] = field.value;
-    const matches = columns.filter(c => !c.stats?.sequence && [c.displayName,c.originalName].some(n => n && meaning(n) === fact));
-    const prior = saved.find(m => m.label === field.label && columns.some(c => c.id === m.columnId && !c.stats?.sequence));
-    const id = Object.hasOwn(overrides,field.label) ? overrides[field.label] : prior?.columnId ?? (matches.length === 1 ? matches[0].id : '');
+    const direct = Object.hasOwn(overrides,field.label);
+    const match = matchColumn(field,columns,samples,saved);
+    const id = direct ? overrides[field.label] : match.columnId;
+    field.reason = direct ? 'Reviewer selection' : match.reason;
+    if (!direct && !id) {
+      field.suggestion = match.suggestion;
+      unresolved.push(field.label);
+    }
     field.columnId = id;
     if (!id) continue;
     const col = columns.find(c => c.id === id);
@@ -60,5 +54,5 @@ export function projectPolicy(columns,pages,overrides,saved = []) {
     else if (Object.hasOwn(input,col.key)) row[col.key] = input[col.key];
     else if (col.isRequired) missing.push(col.displayName);
   }
-  return {identity,fields:[...fields.values()], input, row, missing, premium:reconcile(financial)};
+  return {identity,unresolved,fields:[...fields.values()], input, row, missing, premium:reconcile(financial)};
 }

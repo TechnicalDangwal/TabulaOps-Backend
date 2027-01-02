@@ -66,3 +66,21 @@ it('uses owner-confirmed custom mappings without reusing a generated field', () 
   expect(projectPolicy(columns,evidence,{'Custom ref':''},saved).input).toEqual({});
   expect(projectPolicy(columns,evidence,{},[{label:'Custom ref',columnId:'c5'}]).input).toEqual({});
 });
+
+it('suggests a person-like username and requires a decision for an ambiguous handle', () => {
+  const names = [{pageNumber:1,correctedFields:{Name:'Sana Demo'}}];
+  const dest = [{id:'person',key:'custom',displayName:'User_Name',dataType:'text'}];
+  const person = projectPolicy(dest,names,{},[],{custom:['Asha Demo','Nina Test','Rina Sample']});
+  expect(person.row.custom).toBe('Sana Demo');
+  const login = projectPolicy(dest,names,{},[],{custom:['asha_01','nina02']});
+  expect(login.row.custom).toBeUndefined();
+  expect(login.unresolved).toEqual(['Name']);
+  expect(projectPolicy(dest,names,{Name:''}).unresolved).toEqual([]);
+});
+it('suggests arbitrary vehicle columns from consistent values without auto-approving', () => {
+  const dest = [{id:'a',key:'client_7',displayName:'Client code X',dataType:'text'}];
+  const evidence = [{pageNumber:1,correctedFields:{'Vehicle Registration':'HR02ZZ0041'}}];
+  const p = projectPolicy(dest,evidence,{},[],{client_7:['DL01AA1234','MH12RR0088','RJ14BB1111']});
+  expect(p.fields[0].suggestion).toBe('a');
+  expect(p.unresolved).toEqual(['Vehicle Registration']);
+});

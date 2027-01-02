@@ -369,7 +369,11 @@ for (const action of ['preview','approve']) {
         }
         const pages = await tx.ocrResult.findMany({where:{ocrJobId:job.id},orderBy:{pageNumber:'asc'}});
         checkReview({...job,ocrResults:pages},doc.pageCount,versions);
-        const projection = projectPolicy(dataset.columns,pages,mapping,dataset.metadata?.ocrMapping ?? []);
+        const recent = await tx.datasetRecord.findMany({
+          where:{datasetId,deletedAt:null}, orderBy:[{createdAt:'desc'},{id:'asc'}], take:24, select:{data:true},
+        });
+        const samples = Object.fromEntries(dataset.columns.map(c => [c.key,recent.map(r => r.data?.[c.key])]));
+        const projection = projectPolicy(dataset.columns,pages,mapping,dataset.metadata?.ocrMapping ?? [],samples);
         const {input,fields,row,missing} = projection;
         const columns = dataset.columns.map(c => ({id:c.id,key:c.key,name:c.displayName,automatic:!!c.stats?.sequence,version:c.updatedAt}));
         const fingerprint = sha256(JSON.stringify([doc.id,doc.metadata?.sourceHash,job.id,versions,datasetId,columns,fields,row]));
@@ -382,7 +386,7 @@ for (const action of ['preview','approve']) {
           AND lower(trim(data ->> ${identity.key})) = lower(${identity.value}) LIMIT 1` : [];
         const duplicate = duplicates.length > 0 || samePolicy.length > 0;
         if (action === 'preview') return {...projection,columns,previewId:fingerprint,duplicate,mapped};
-        if (!mapped || missing.length || duplicate || previewId !== fingerprint) {
+        if (projection.unresolved.length || !mapped || missing.length || duplicate || previewId !== fingerprint) {
           throw new ConflictError('Duplicate, incomplete or outdated row. Refresh the preview before approving.');
         }
         const record = await appendRecord(tx,dataset,input,input,req.user.id,{
@@ -392,7 +396,7 @@ for (const action of ['preview','approve']) {
         if (dataset.ownerId === req.user.id && hasPermission(req.user,PERMISSIONS.DATASET_UPDATE,datasetId)) {
           const labels = new Set(fields.map(field => field.label));
           const kept = (dataset.metadata?.ocrMapping ?? []).filter(m => !labels.has(m.label));
-          const approved = fields.filter(f => f.columnId).map(({label,columnId}) => ({label,columnId}));
+          const approved = fields.filter(f => f.columnId).map(({label,columnId}) => ({label,columnId,header:columns.find(c => c.id === columnId).name}));
           await tx.dataset.update({where:{id:datasetId},data:{metadata:{
             ...dataset.metadata, ocrMapping:[...approved,...kept].slice(0,500),
           }}});
