@@ -1,3 +1,4 @@
+import { sourceStore } from './source.js';
 import { prisma } from '../../config/prisma.js';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
@@ -53,22 +54,21 @@ export const ocrService = {
   },
 
   async executeOcrJob({ ocrJobId, documentId, providerName }) {
-    await prisma.ocrJob.update({
-      where: { id: ocrJobId },
+    const claim = await prisma.ocrJob.updateMany({
+      where: { id: ocrJobId, documentId, status: 'PENDING', attempts: { lt: 3 } },
       data: { status: 'PROCESSING', startedAt: new Date(), attempts: { increment: 1 } },
     });
-    await prisma.document.update({
-      where: { id: documentId },
+    if (!claim.count) return;
+    try {
+      const document = await prisma.document.update({
+      where: { id: documentId, deletedAt: null },
       data: { status: 'PROCESSING' },
     });
 
-    try {
-      const buffer = consumeStagedPdfBuffer(documentId);
-      if (!buffer) {
-        throw new Error(
-          'Document binary is not staged in memory. Re-upload the PDF or fetch from configured Cloudinary signed URL.'
-        );
-      }
+      const buffer = document.metadata?.sourceHash
+        ? await sourceStore().load(documentId, document.metadata.sourceHash)
+        : consumeStagedPdfBuffer(documentId);
+      if (!buffer) throw new Error('Source unavailable. Upload the PDF again.');
 
       const provider = getOcrProvider(providerName);
       const extraction = await provider.extract(buffer, { mimeType: 'application/pdf' });
@@ -81,7 +81,7 @@ export const ocrService = {
         : null;
 
       await prisma.$transaction(async (tx) => {
-        await tx.ocrResult.deleteMany({ where: { ocrJobId } });
+
         if (extraction.pages.length > 0) {
           await tx.ocrResult.createMany({
             data: extraction.pages.map((p) => ({
@@ -115,12 +115,15 @@ export const ocrService = {
 
       pdfStagingBuffers.delete(documentId);
     } catch (err) {
-      logger.error({ err, ocrJobId, documentId }, 'OCR extraction failed');
+      pdfStagingBuffers.delete(documentId);
+      logger.error({ ocrJobId, documentId }, 'OCR extraction failed');
       await prisma.ocrJob.update({
         where: { id: ocrJobId },
         data: {
           status: 'FAILED',
-          errorMessage: err.message || 'OCR processing failed',
+          errorMessage: err.message?.includes('local OCR') || err.message?.startsWith('Local OCR')
+            ? 'Local OCR unavailable or page unreadable. Check the scanner and retry.'
+            : 'Processing failed. Check the original is readable, unlocked and at most 50 pages.',
           completedAt: new Date(),
         },
       });

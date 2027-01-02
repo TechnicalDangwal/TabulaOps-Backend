@@ -21,3 +21,5 @@ src/database/prisma/generated/
 .idea/
 .DS_Store
 Thumbs.db
+
+.private-ocr/

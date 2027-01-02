@@ -1,3 +1,4 @@
+import { fingerprint, sourceStore } from './source.js';
 import { checkReview } from './review.js';
 import { ConflictError } from '../../utils/errors.js';
 import { Router } from 'express';
@@ -129,6 +130,18 @@ router.post(
       throw new BadRequestError('Only PDF documents are supported for OCR extraction.', 'PDF_REQUIRED');
     }
 
+    const local = !env.isProduction && !storageService.getProviderStatus().configured;
+    const sourceHash = fingerprint(req.file.buffer);
+    const idempotencyKey = local ? 'ocr:' + req.user.id + ':' + sourceHash : null;
+    if (local) {
+      const duplicate = await prisma.document.findFirst({
+        where: { ownerId: req.user.id, deletedAt: null, fileAsset: { idempotencyKey } },
+      });
+      if (duplicate) return sendSuccess(res, {
+        message: 'Already uploaded', data: { document: duplicate, duplicate: true },
+      });
+    }
+
     // Store in Cloudinary when configured; if cloud storage rejects the upload (e.g. PDF policy),
     // record the asset metadata and still run OCR extraction on the uploaded buffer.
     let fileAsset;
@@ -146,43 +159,50 @@ router.post(
         fileAsset = uploaded.asset;
       } catch (err) {
         logger.warn(
-          { err, fileName: req.file.originalname, httpCode: err?.http_code },
+          { httpCode: err?.http_code },
           'Cloud storage rejected PDF during OCR upload; proceeding with in-memory extraction'
         );
         storageWarning = 'PDF was processed directly because cloud file storage rejected the upload.';
       }
     }
 
-    if (!fileAsset) {
-      fileAsset = await prisma.fileAsset.create({
+    const document = await prisma.$transaction(async (tx) => {
+      if (!fileAsset) {
+        fileAsset = await tx.fileAsset.create({
+          data: {
+            originalFileName: req.file.originalname,
+            mimeType: 'application/pdf',
+            fileSize: req.file.buffer.length,
+            fileExtension: 'pdf',
+            resourceType: 'raw',
+            storageProvider: local ? 'local_private' : providerStatus.provider,
+            idempotencyKey,
+            checksum: sourceHash,
+            processingStatus: local ? 'UPLOADED' : storageWarning ? 'FAILED' : 'PENDING',
+            uploadedById: req.user.id,
+            errorMessage: local ? null :
+              storageWarning || 'Cloud file storage is not configured; extracted directly from uploaded file.',
+          },
+        });
+      }
+
+      const document = await tx.document.create({
         data: {
-          originalFileName: req.file.originalname,
-          mimeType: 'application/pdf',
-          fileSize: req.file.buffer.length,
-          fileExtension: 'pdf',
-          resourceType: 'raw',
-          storageProvider: providerStatus.provider,
-          processingStatus: storageWarning ? 'FAILED' : 'PENDING',
-          uploadedById: req.user.id,
-          errorMessage:
-            storageWarning || 'Cloud file storage is not configured; extracted directly from uploaded file.',
+          metadata: local ? { sourceHash } : undefined,
+          title: req.body.title?.trim() || req.file.originalname.replace(/\.pdf$/i, ''),
+          description: req.body.description?.trim() || null,
+          fileAssetId: fileAsset.id,
+          ownerId: req.user.id,
+          isPrivate: local || req.body.isPrivate !== 'false',
+          status: 'UPLOADED',
         },
       });
-    }
 
-    const document = await prisma.document.create({
-      data: {
-        title: req.body.title?.trim() || req.file.originalname.replace(/\.pdf$/i, ''),
-        description: req.body.description?.trim() || null,
-        fileAssetId: fileAsset.id,
-        ownerId: req.user.id,
-        isPrivate: req.body.isPrivate !== 'false',
-        status: 'UPLOADED',
-      },
+      if (local) await sourceStore().save(document.id, req.file.buffer);
+      return document;
     });
-
-    stagePdfBuffer(document.id, req.file.buffer);
-    const ocrJob = await ocrService.enqueueOcrJob(document.id, req.user.id, req.body.provider || env.OCR_PROVIDER);
+    if (!local) stagePdfBuffer(document.id, req.file.buffer);
+    const ocrJob = await ocrService.enqueueOcrJob(document.id, req.user.id, env.OCR_PROVIDER);
 
     await activityLogService.logFromRequest(req, {
       action: 'OCR_DOCUMENT_UPLOADED',
@@ -198,6 +218,30 @@ router.post(
     });
   })
 );
+
+router.get('/:id/source', requirePermission(PERMISSIONS.OCR_VIEW), asyncHandler(async (req, res) => {
+  const doc = await prisma.document.findFirst({ where: { id: req.params.id, deletedAt: null } });
+  if (!doc?.metadata?.sourceHash || !canViewDocument(req.user, doc)) throw new NotFoundError('Source unavailable');
+  const bytes = await sourceStore().load(doc.id, doc.metadata.sourceHash);
+  res.set('Cache-Control', 'private, no-store').type('application/pdf').send(bytes);
+}));
+
+router.post('/:id/retry', requirePermission(PERMISSIONS.OCR_UPLOAD), asyncHandler(async (req, res) => {
+  const doc = await prisma.document.findFirst({
+    where: { id: req.params.id, ownerId: req.user.id, deletedAt: null, status: 'FAILED' },
+    include: { ocrJobs: { orderBy: { createdAt: 'desc' }, take: 1 } },
+  });
+  const job = doc?.ocrJobs[0];
+  if (!job || !doc.metadata?.sourceHash) throw new ConflictError('No recoverable job.');
+  await sourceStore().load(doc.id, doc.metadata.sourceHash);
+  const retry = await prisma.ocrJob.updateMany({
+    where: { id: job.id, status: 'FAILED', attempts: { lt: Math.min(3, job.maxAttempts) } },
+    data: { status: 'PENDING', errorMessage: null, completedAt: null },
+  });
+  if (!retry.count) throw new ConflictError('Retry unavailable or already running.');
+  await ocrService.executeOcrJob({ documentId: doc.id, ocrJobId: job.id, providerName: job.provider });
+  return sendSuccess(res, { message: 'Retry finished. Check the document status.' });
+}));
 
 // Update/correct extracted fields manually
 router.patch(

@@ -1,3 +1,4 @@
+import { scanPage } from './localScan.js';
 import { env } from '../../config/env.js';
 import { ServiceUnavailableError } from '../../utils/errors.js';
 import { extractStructuredFieldsFromText, OcrProviderInterface } from './ocr.interface.js';
@@ -17,6 +18,7 @@ export class EmbeddedPdfOcrProvider extends OcrProviderInterface {
     const pageTexts = [];
 
     const options = {
+      max: 50,
       pagerender: async (pageData) => {
         const textContent = await pageData.getTextContent();
         let lastY;
@@ -29,29 +31,28 @@ export class EmbeddedPdfOcrProvider extends OcrProviderInterface {
           }
           lastY = item.transform[5];
         }
-        pageTexts.push(text.trim());
+        pageTexts[pageData.pageNumber - 1] = text.trim();
         return text;
       },
     };
 
-    const result = await pdfParse(buffer, options);
-    const pageCount = Math.max(1, result.numpages || pageTexts.length || 1);
-
-    const pages = Array.from({ length: pageCount }, (_, i) => {
-      const rawText = pageTexts[i] ?? (i === 0 ? result.text || '' : '');
-      const hasSelectableText = rawText.trim().length > 10;
+    const result = await pdfParse(new Uint8Array(buffer), options);
+    const pageCount = result.numpages;
+    if (!pageCount || pageCount > options.max) throw new Error('Upload a PDF with 1 to 50 pages.');
+    const pages = [];
+    for (let i = 0; i < pageCount; i++) {
+      const embedded = pageTexts[i] || '';
+      const needsScan = embedded.length <= 10;
+      const rawText = needsScan ? await scanPage(buffer, i) : embedded;
       const { fields, tables } = extractStructuredFieldsFromText(rawText);
-      return {
-        pageNumber: i + 1,
-        rawText: hasSelectableText
-          ? rawText
-          : '[No selectable embedded text detected on this page — configure GOOGLE_DOCUMENT_AI or Tesseract OCR provider for scanned pages.]',
-        method: hasSelectableText ? 'embedded_text' : 'scanned_requires_ocr',
-        confidence: hasSelectableText ? 0.98 : 0.0,
+      pages.push({
+        pageNumber: i + 1, rawText,
+        method: needsScan ? 'local_vision' : 'embedded_text',
+        confidence: null,
         extractedFields: fields,
         extractedTables: tables,
-      };
-    });
+      });
+    }
 
     return { pageCount, pages };
   }
@@ -113,7 +114,7 @@ export class GoogleDocumentAiProvider extends OcrProviderInterface {
             pageNumber: idx + 1,
             rawText: sliceText || docText,
             method: 'google_document_ai',
-            confidence: p.layout?.confidence ?? 0.9,
+            confidence: p.layout?.confidence ?? null,
             extractedFields: fields,
             extractedTables: tables,
           };
@@ -123,7 +124,7 @@ export class GoogleDocumentAiProvider extends OcrProviderInterface {
             pageNumber: 1,
             rawText: docText,
             method: 'google_document_ai',
-            confidence: 0.9,
+            confidence: null,
             ...(() => {
               const s = extractStructuredFieldsFromText(docText);
               return { extractedFields: s.fields, extractedTables: s.tables };
