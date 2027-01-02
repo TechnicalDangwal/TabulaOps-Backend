@@ -33,3 +33,28 @@ it('blocks conflicting pages', () => {
 it('rejects assignment to a generated column', () => {
   expect(() => projectPolicy(columns,pages,{'Insured Name':'c5'})).toThrow();
 });
+
+import ExcelJS from 'exceljs';
+import { parseExcelSheet, sheetValues } from '../../src/modules/migration/spreadsheetParser.js';
+import { coerceCellValue } from '../../src/modules/migration/urlClassifier.js';
+it('preserves row references after a merged title and a blank row in 5000 fictional rows', async () => {
+  const wb = new ExcelJS.Workbook();
+  const sheet = wb.addWorksheet('Demo');
+  sheet.mergeCells('A1:C1');
+  sheet.getCell('A1').value = 'Demo register';
+  sheet.addRow(['Ref','Policy No.','Grahak Naam']);
+  sheet.addRow([]);
+  for (let n=1;n<=5000;n++) sheet.addRow(['M-'+String(n).padStart(4,'0'),String(n).padStart(6,'0'),'Demo '+n]);
+  const parsed = await parseExcelSheet(await wb.xlsx.writeBuffer());
+  expect(parsed.headers).toEqual(['Ref','Policy No.','Grahak Naam']);
+  expect(parsed.rows).toHaveLength(5000);
+  expect(parsed.rowNumbers[0]).toBe(4);
+  expect(parsed.rows[740][1]).toBe('000741');
+  expect(formatNext(suggest(parsed.rows.map(r => r[0])))).toBe('M-5001');
+},15000);
+it('retains row numbers in Sheets values', () => {
+  expect(sheetValues([['Title'],['Ref','Name'],[],['01','Demo']]).rowNumbers).toEqual([4]);
+});
+it('treats calendar dates as day first', () => {
+  expect(coerceCellValue('10/02/2027','date')).toBe('2027-02-10');
+});

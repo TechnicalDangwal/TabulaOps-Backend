@@ -2,7 +2,7 @@ import { google } from 'googleapis';
 import { prisma } from '../../config/prisma.js';
 import { env } from '../../config/env.js';
 import { BadRequestError, ForbiddenError, NotFoundError, ServiceUnavailableError, UnauthorizedError } from '../../utils/errors.js';
-import { inspectExcelWorkbook, parseExcelSheet } from './spreadsheetParser.js';
+import { inspectExcelWorkbook, parseExcelSheet, sheetValues } from './spreadsheetParser.js';
 import { extractGoogleSpreadsheetId } from './urlClassifier.js';
 
 // Short-lived cache so Drive-hosted Excel (.xlsx) files are downloaded only once
@@ -170,21 +170,12 @@ export const googleSheetsService = {
           this.downloadDriveFile(userId, spreadsheetId)
         );
         const parsed = await parseExcelSheet(file.buffer, worksheetName);
-        return { headers: parsed.headers, rows: parsed.rows };
+        return parsed;
       }
       handleGoogleApiError(err);
     }
 
-    const values = response.data.values || [];
-    if (values.length === 0) {
-      return { headers: [], rows: [] };
-    }
-
-    const maxCols = values.reduce((max, r) => Math.max(max, r.length), 0);
-    const headers = Array.from({ length: maxCols }, (_, i) => String(values[0][i] || `Column ${i + 1}`).trim());
-    const rows = values.slice(1).map((r) => Array.from({ length: maxCols }, (_, i) => r[i] ?? ''));
-
-    return { headers, rows };
+    return sheetValues(response.data.values || []);
   },
 
   async downloadDriveFile(userId, fileId) {

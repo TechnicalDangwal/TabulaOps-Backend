@@ -151,6 +151,7 @@ router.post(
             displayName: z.string().min(1).max(120).optional(),
             dataType: z.string().max(40).optional(),
             include: z.boolean().optional(),
+            automatic: z.boolean().optional(),
           })
         )
         .optional(),

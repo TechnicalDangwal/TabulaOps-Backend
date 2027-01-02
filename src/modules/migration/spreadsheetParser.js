@@ -44,7 +44,11 @@ export async function parseExcelSheet(buffer, sheetName = null) {
   }
 
   const headers = [];
-  const headerRow = worksheet.getRow(1);
+  let headerIndex = 1;
+  while (headerIndex < worksheet.rowCount && !worksheet.getRow(headerIndex).actualCellCount) headerIndex++;
+  const first = worksheet.getRow(headerIndex);
+  if (first.getCell(1).isMerged && worksheet.getRow(headerIndex + 1).actualCellCount > 1) headerIndex++;
+  const headerRow = worksheet.getRow(headerIndex);
   const colCount = Math.max(headerRow.cellCount, worksheet.columnCount);
   for (let c = 1; c <= colCount; c++) {
     const val = normalizeExcelCellValue(headerRow.getCell(c).value);
@@ -52,7 +56,8 @@ export async function parseExcelSheet(buffer, sheetName = null) {
   }
 
   const rows = [];
-  for (let r = 2; r <= worksheet.rowCount; r++) {
+  const rowNumbers = [];
+  for (let r = headerIndex + 1; r <= worksheet.rowCount; r++) {
     const row = worksheet.getRow(r);
     const values = [];
     let hasData = false;
@@ -62,12 +67,14 @@ export async function parseExcelSheet(buffer, sheetName = null) {
       values.push(val);
     }
     if (hasData) {
+      rowNumbers.push(r);
       rows.push(values);
     }
   }
 
   return {
     worksheetName: worksheet.name,
+    rowNumbers,
     sheets,
     headers,
     rows,
@@ -100,4 +107,21 @@ export function parseCsvBuffer(buffer) {
     headers,
     rows,
   };
+}
+
+
+export function sheetValues(values) {
+  const nonempty = row => row.filter(v => v != null && String(v).trim() !== '').length;
+  let index = values.findIndex(row => nonempty(row));
+  if (index < 0) return {headers:[], rows:[], rowNumbers:[]};
+  if (nonempty(values[index]) === 1 && nonempty(values[index+1] ?? []) > 1) index++;
+  const width = values.slice(index).reduce((n,row) => Math.max(n,row.length),0);
+  const headers = Array.from({length:width},(_,i) => String(values[index][i] || 'Column ' + (i+1)).trim());
+  const rows = [], rowNumbers = [];
+  for (let i=index+1; i<values.length; i++) {
+    if (!nonempty(values[i])) continue;
+    rows.push(headers.map((_,j) => values[i][j] ?? ''));
+    rowNumbers.push(i+1);
+  }
+  return {headers,rows,rowNumbers};
 }

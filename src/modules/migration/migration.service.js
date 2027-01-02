@@ -1,3 +1,4 @@
+import { suggest, formatNext } from '../datasets/sequence.js';
 import { prisma } from '../../config/prisma.js';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
@@ -16,6 +17,16 @@ import {
   coerceCellValue,
   URL_CATEGORIES,
 } from './urlClassifier.js';
+
+function analyzeImport(headers,rows) {
+  const analysis = analyzeSpreadsheetData(headers,rows);
+  for (const column of analysis.columns) {
+    if (!['text','number'].includes(column.detectedType)) continue;
+    const proposal = suggest(rows.map(row => row[column.index]));
+    if (proposal) column.nextReference = formatNext(proposal);
+  }
+  return analysis;
+}
 
 export const MIGRATION_QUEUE_NAME = 'data-migrations';
 
@@ -67,7 +78,7 @@ export const migrationService = {
         ? parseCsvBuffer(buffer)
         : await parseExcelSheet(buffer, worksheetName || null);
 
-    const analysis = analyzeSpreadsheetData(parsed.headers, parsed.rows);
+    const analysis = analyzeImport(parsed.headers, parsed.rows);
     const idempotencyKey = sha256(`${userId}:${originalName}:${parsed.worksheetName}:${parsed.rows.length}:${buffer.length}`);
 
     const existing = await prisma.migration.findUnique({ where: { idempotencyKey } });
@@ -106,7 +117,7 @@ export const migrationService = {
             },
           });
 
-    saveStagedPayload(migration.id, { headers: parsed.headers, rows: parsed.rows });
+    saveStagedPayload(migration.id, { headers: parsed.headers, rows: parsed.rows, rowNumbers: parsed.rowNumbers });
     await this.log(migration.id, {
       stage: 'ANALYZE',
       message: `Analyzed ${parsed.rows.length} row(s) and ${parsed.headers.length} column(s) from "${parsed.worksheetName}".`,
@@ -130,8 +141,8 @@ export const migrationService = {
       throw new BadRequestError('No worksheets found in this Google Spreadsheet.');
     }
 
-    const { headers, rows } = await googleSheetsService.fetchSheetValues(userId, meta.spreadsheetId, selectedTab);
-    const analysis = analyzeSpreadsheetData(headers, rows);
+    const { headers, rows, rowNumbers } = await googleSheetsService.fetchSheetValues(userId, meta.spreadsheetId, selectedTab);
+    const analysis = analyzeImport(headers, rows);
 
     const migration = await prisma.migration.create({
       data: {
@@ -154,7 +165,7 @@ export const migrationService = {
       },
     });
 
-    saveStagedPayload(migration.id, { headers, rows });
+    saveStagedPayload(migration.id, { headers, rows, rowNumbers });
     return {
       migration,
       sheets: meta.sheets,
@@ -167,7 +178,7 @@ export const migrationService = {
 
   async startMigration(migrationId, { datasetName, description, columnMappings, uploadFiles = true, deduplicate = true, isPrivate = true }, userId, req) {
     const migration = await prisma.migration.findUnique({ where: { id: migrationId } });
-    if (!migration) throw new NotFoundError('Migration job not found');
+    if (!migration || migration.createdById !== userId) throw new NotFoundError('Migration job not found');
     if (!['PREVIEW_READY', 'FAILED'].includes(migration.status)) {
       throw new ConflictError(`Migration cannot be started from status "${migration.status}"`);
     }
@@ -255,8 +266,16 @@ export const migrationService = {
         const dataType = userMap?.dataType || analyzed?.detectedType || 'text';
         const include = userMap?.include !== false;
         const key = safeColumnKey(header, usedKeys, idx);
+        let sequence;
+        if (include && userMap?.automatic) {
+          sequence = suggest(rows.map(row => row[idx]));
+          if (!sequence || formatNext(sequence) !== analyzed?.nextReference || !['text','number'].includes(dataType)) {
+            throw new ConflictError('Numbering changed. Review the spreadsheet again.');
+          }
+        }
         return {
           index: idx,
+          sequence,
           key,
           originalName: String(header || `Column ${idx + 1}`),
           displayName,
@@ -292,11 +311,13 @@ export const migrationService = {
               originalName: c.originalName,
               displayName: c.displayName,
               orderIndex: orderIdx,
+              stats: c.sequence ? {sequence:c.sequence} : undefined,
               detectedType: c.detectedType,
               dataType: c.dataType,
             })),
           });
 
+          await tx.migration.update({where:{id:migrationId},data:{datasetId:created.id}});
           return created;
         },
         { maxWait: 15000, timeout: 60000 }
@@ -336,7 +357,7 @@ export const migrationService = {
         const batchInserts = [];
 
         for (let i = 0; i < chunk.length; i++) {
-          const rowNumber = start + i + 2; // 1-based accounting for header row
+          const rowNumber = staged.rowNumbers?.[start + i] ?? start + i + 2;
           const rawRow = chunk[i];
           processedRows += 1;
 

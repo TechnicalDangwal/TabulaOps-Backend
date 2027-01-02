@@ -318,6 +318,13 @@ export function coerceCellValue(rawValue, targetType) {
   }
   if (targetType === 'date') {
     if (rawValue instanceof Date) return rawValue.toISOString();
+    const dmy = String(rawValue).trim().match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+    if (dmy) {
+      const [,d,m,y] = dmy;
+      const date = y + '-' + m.padStart(2,'0') + '-' + d.padStart(2,'0');
+      const timestamp = Date.parse(date);
+      return Number.isFinite(timestamp) && new Date(timestamp).toISOString().startsWith(date) ? date : String(rawValue);
+    }
     const parsed = Date.parse(String(rawValue));
     return Number.isNaN(parsed) ? String(rawValue) : new Date(parsed).toISOString();
   }
