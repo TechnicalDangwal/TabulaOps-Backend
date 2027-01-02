@@ -8,14 +8,15 @@ From TabulaOps-Backend on macOS with Swift and installed dependencies, generate 
 mkdir -p node_modules/.cache/ocr
 swiftc -module-cache-path node_modules/.cache/ocr scripts/scan-page.swift -o node_modules/.bin/tabula-scan
 swift -module-cache-path node_modules/.cache/ocr scripts/fictional-pdf.swift node_modules/.cache/ocr
+node scripts/check-unified.js
 node scripts/check-pdf.js
 ```
 
-The command fails if any supported sample fails. Use only an isolated local PostgreSQL database with schema and fictional users provisioned. Leave cloud and messaging credentials unset. Use the embedded provider, no Redis, and a reviewer with OCR_VIEW, OCR_UPLOAD, OCR_UPDATE and dataset view and export access. Start npm run dev in each repository in separate terminals. The frontend defaults to localhost port 5173. Do not proceed if the database target is uncertain.
+The unified check creates register.xlsx and checks the digital projection. The separate scan check currently fails. Use only an isolated local PostgreSQL database with schema and fictional users provisioned. Leave cloud and messaging credentials unset. Use the embedded provider, no Redis, and a reviewer with OCR_VIEW, OCR_UPLOAD, OCR_UPDATE and DATA_RECORD_CREATE, DATASET_VIEW, DATASET_UPDATE, migration and dataset export access. Start npm run dev in each repository in separate terminals. The frontend defaults to localhost port 5173. Do not proceed if the database target is uncertain.
 
-- **0–45 seconds** — Sign in and open OCR Documents. Upload node_modules/.cache/ocr/digital.pdf. Compare the original PDF with the extracted policy number 000741.
-- **45–110 seconds** — Select Review fields. Change Total Payable to 1416 and save reviewed fields. Expect rejection. Restore 14160 and save. Check 12000 plus CGST 1080 and SGST 1080. This demonstrates arithmetic only.
-- **110–155 seconds** — Approve & Save to Dataset. Reload Datasets and open the resulting OCR dataset. Choose Excel. Check one row, the leading zeros and each printed amount. Stop if the values disagree.
+- **0–45 seconds** — In Migration preview node_modules/.cache/ocr/register.xlsx. Confirm automatic numbering only on Internal Ref, starting at M-5001. Disable file uploads. Import into a private dataset. Check 5,000 rows. Search DEMO-741, then clear search.
+- **45–110 seconds** — Choose Add via OCR and upload node_modules/.cache/ocr/digital.pdf. Select Review fields. Change Total Payable to 1416 and save reviewed fields. Expect rejection. Restore 14160 and save. Check 12000 plus CGST 1080 and SGST 1080. This demonstrates arithmetic only.
+- **110–155 seconds** — Check the selected destination, mapped columns, M-5001 and 000741. Confirm the row and choose Approve and add one row. Check 5,001 rows and search Internal Ref for M-5001. Choose Excel and compare identifiers and amounts. Stop if values differ.
 - **155–180 seconds** — Upload the identical file and check that the original opens. For a failed local scan use Retry original PDF after restoring the scanner. Do not present a failed scan as extracted.
 
 Use another disposable account for a fresh rehearsal. Never present dataset approval as insurer confirmation.

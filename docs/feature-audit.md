@@ -15,3 +15,11 @@ Initial source inventory, 2 January 2027. Paths start at each repository's src d
 | 04–05 and 07 | features/authentication, dashboard, users, settings | Unverified generic UI. Separate founder app, operator grants, billing and tours missing. | P1 exercise onboarding per role |
 | 06C/E/F/G | features/campaigns and modules/campaigns | Campaign implementation unverified. Cover-specific renewals, callback CRM, finance reconciliation, Ask and Support missing. | P1 implement with scoped records and local-only delivery |
 | 08–12 | Express, Prisma, Redis or in-process jobs, Vitest | Blocked for integrated tests. Recovery, accessibility, scale, mobile, monitoring and release gates unverified. | Test isolated stack and restore before pilot |
+
+## Unified dataset update
+
+The original inventory above describes the starting point. The following supersedes its upload, mapping and approval entries.
+
+- Preview — MigrationPage offers optional future numbering. Spreadsheet parsing now handles simple merged title rows. Existing datasets use Automatic numbering in DatasetDetailPage. The shared appendRecord path writes DatasetRecord and RecordRevision for manual and approved OCR input.
+- Preview — OcrPage accepts batches of up to 20 documents with separate review. DestinationReview selects an existing authorized dataset, proposes a single row and binds confirmation to reviewed pages, mapping and generated values. Conflicting evidence and known policy-number matches block insertion. There is no endorsement or renewal resolution UI yet.
+- Working locally — check-unified.js verified one synthetic XLSX and one digital PDF projection. No proof of Google access, database commit, export or concurrent operation. The readiness gates remain blocked.
