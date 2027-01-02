@@ -1,3 +1,4 @@
+import { sequenceRoutes } from './sequence.routes.js';
 import { Router } from 'express';
 import ExcelJS from 'exceljs';
 import { stringify as csvStringify } from 'csv-stringify/sync';
@@ -19,6 +20,7 @@ import { assertDatasetAccess, buildAccessibleDatasetWhere } from './datasetAcces
 
 const router = Router();
 router.use(requireAuth());
+router.use(sequenceRoutes);
 
 const createDatasetSchema = z.object({
   name: z.string().min(2).max(160).trim(),

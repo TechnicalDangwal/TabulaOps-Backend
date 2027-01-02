@@ -1,3 +1,4 @@
+import { appendRecord, lockDataset, protectNumbers } from '../datasets/sequence.js';
 import { Router } from 'express';
 import { z } from 'zod';
 import { prisma } from '../../config/prisma.js';
@@ -134,48 +135,10 @@ router.post(
   }),
   asyncHandler(async (req, res) => {
     const { dataset } = await assertDatasetAccess(req.user, req.params.datasetId, 'WRITE', req);
-    const coercedData = coerceRecordData(req.body.data, dataset.columns);
-
-    const record = await prisma.$transaction(async (tx) => {
-      const maxRow = await tx.datasetRecord.aggregate({
-        where: { datasetId: dataset.id },
-        _max: { sourceRowNumber: true },
-      });
-      const nextRowNumber = (maxRow._max.sourceRowNumber || 0) + 1;
-
-      const created = await tx.datasetRecord.create({
-        data: {
-          datasetId: dataset.id,
-          sourceRowNumber: nextRowNumber,
-          data: coercedData,
-          rawData: req.body.data,
-          rowHash: computeRowHash(coercedData),
-          version: 1,
-          createdById: req.user.id,
-          updatedById: req.user.id,
-        },
-      });
-
-      await tx.dataset.update({
-        where: { id: dataset.id },
-        data: { rowCount: { increment: 1 } },
-      });
-
-      await tx.recordRevision.create({
-        data: {
-          datasetId: dataset.id,
-          recordId: created.id,
-          columnName: null,
-          previousValue: null,
-          newValue: coercedData,
-          operationType: 'CREATE',
-          versionBefore: 0,
-          versionAfter: 1,
-          modifiedById: req.user.id,
-        },
-      });
-
-      return created;
+    const record = await prisma.$transaction(async tx => {
+      const current = await lockDataset(tx, dataset.id);
+      const data = coerceRecordData(req.body.data, current.columns);
+      return appendRecord(tx, current, data, req.body.data, req.user.id, {source:'manual'});
     });
 
     await activityLogService.logFromRequest(req, {
@@ -206,6 +169,7 @@ router.patch(
     const { dataset } = await assertDatasetAccess(req.user, req.params.datasetId, 'WRITE', req);
 
     const updated = await prisma.$transaction(async (tx) => {
+      const current = await lockDataset(tx, dataset.id);
       const existing = await tx.datasetRecord.findFirst({
         where: { id: req.params.recordId, datasetId: dataset.id, deletedAt: null },
       });
@@ -219,7 +183,10 @@ router.patch(
         );
       }
 
-      const coercedPatch = coerceRecordData(req.body.data, dataset.columns);
+      const patch = {...req.body.data};
+      protectNumbers(current.columns, existing.data, {...existing.data,...patch});
+      for (const col of current.columns) if (col.stats?.sequence) delete patch[col.key];
+      const coercedPatch = coerceRecordData(patch, current.columns);
       const merged = { ...(existing.data || {}), ...coercedPatch };
       const updateResult = await tx.datasetRecord.updateMany({
         where: { id: existing.id, version: req.body.version },
@@ -315,6 +282,7 @@ router.post(
     const { dataset } = await assertDatasetAccess(req.user, req.params.datasetId, 'WRITE', req);
 
     const restored = await prisma.$transaction(async (tx) => {
+      const current = await lockDataset(tx, dataset.id);
       const revision = await tx.recordRevision.findFirst({
         where: { id: req.body.revisionId, datasetId: dataset.id, recordId: req.params.recordId },
       });
@@ -330,6 +298,8 @@ router.post(
         ? { ...prevData, [revision.columnName]: revision.previousValue }
         : revision.previousValue || prevData;
 
+      protectNumbers(current.columns, prevData, nextData);
+      if (record.deletedAt) await tx.dataset.update({where:{id:dataset.id},data:{rowCount:{increment:1}}});
       const updated = await tx.datasetRecord.update({
         where: { id: record.id },
         data: {
