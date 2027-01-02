@@ -5,14 +5,10 @@ Blocked for client presentation. This sequence follows existing controls. No sig
 From TabulaOps-Backend on macOS with Swift and installed dependencies, generate fictional inputs and check the actual parser.
 
 ```sh
-mkdir -p node_modules/.cache/ocr
-swiftc -module-cache-path node_modules/.cache/ocr scripts/scan-page.swift -o node_modules/.bin/tabula-scan
-swift -module-cache-path node_modules/.cache/ocr scripts/fictional-pdf.swift node_modules/.cache/ocr
-node scripts/check-unified.js
-node scripts/check-pdf.js
+sh scripts/setup-local-ml.sh
 ```
 
-The unified check creates register.xlsx and checks the digital projection. The separate scan check currently fails. Use only an isolated local PostgreSQL database with schema and fictional users provisioned. Leave cloud and messaging credentials unset. Use the embedded provider, no Redis, and a reviewer with OCR_VIEW, OCR_UPLOAD, OCR_UPDATE and DATA_RECORD_CREATE, DATASET_VIEW, DATASET_UPDATE, migration and dataset export access. Start npm run dev in each repository in separate terminals. The frontend defaults to localhost port 5173. Do not proceed if the database target is uncertain.
+This trains the local models, generates fictional inputs and runs the provider checks. It needs Python 3 with OpenCV, NumPy and Pillow, macOS system fonts and Swift. Repeat after reinstalling Node dependencies. The local reader covers a limited set of printed English labels, uppercase names and whole-number values. Compare skipped lines against the original. Use only an isolated local PostgreSQL database with schema and fictional users provisioned. Leave cloud and messaging credentials unset. Use the embedded provider, no Redis, and a reviewer with OCR_VIEW, OCR_UPLOAD, OCR_UPDATE and DATA_RECORD_CREATE, DATASET_VIEW, DATASET_UPDATE, migration and dataset export access. Start npm run dev in each repository in separate terminals. The frontend defaults to localhost port 5173. Do not proceed if the database target is uncertain.
 
 - **0–45 seconds** — In Migration preview node_modules/.cache/ocr/register.xlsx. Confirm automatic numbering only on Internal Ref, starting at M-5001. Disable file uploads. Import into a private dataset. Check 5,000 rows. Search DEMO-741, then clear search.
 - **45–110 seconds** — Choose Add via OCR and upload node_modules/.cache/ocr/digital.pdf. Select Review fields. Change Total Payable to 1416 and save reviewed fields. Expect rejection. Restore 14160 and save. Check 12000 plus CGST 1080 and SGST 1080. This demonstrates arithmetic only.
@@ -23,4 +19,4 @@ Use another disposable account for a fresh rehearsal. Never present dataset appr
 
 ## Unsent scope note
 
-A fictional text-based schedule has been checked for field extraction and premium arithmetic. Human comparison with the original is required. Scanned documents, independent model verification, the complete register and export journey, and live data handling are outside the demonstrated scope. A pilot requires agreed document formats and accuracy thresholds, representative authorized samples, verified role boundaries, financial rule approval and recovery testing.
+A small set of fictional schedules has been checked for printed field extraction and premium arithmetic. Human comparison with the original is required. Scanned documents, independent model verification, the complete register and export journey, and live data handling are outside the demonstrated scope. A pilot requires agreed document formats and accuracy thresholds, representative authorized samples, verified role boundaries, financial rule approval and recovery testing.
