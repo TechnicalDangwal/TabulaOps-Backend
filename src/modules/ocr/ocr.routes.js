@@ -1,3 +1,4 @@
+import { reviewPremium } from './premium.js';
 import { fingerprint, sourceStore } from './source.js';
 import { checkReview } from './review.js';
 import { ConflictError } from '../../utils/errors.js';
@@ -109,6 +110,16 @@ router.get(
       throw new ForbiddenError('You do not have access to this document');
     }
 
+    for (const job of doc.ocrJobs) {
+      for (const page of job.ocrResults) {
+        try {
+          page.premium = reviewPremium(page.extractedFields, page.correctedFields ?? page.extractedFields);
+        } catch (error) {
+          if (!(error instanceof BadRequestError)) throw error;
+          page.premiumWarning = error.message;
+        }
+      }
+    }
     const signedUrl = await storageService.getSignedAccessUrl(doc.fileAsset);
     return sendSuccess(res, {
       message: 'OCR document details retrieved',
@@ -267,6 +278,7 @@ router.patch(
     if (!existing.rawText.trim() || existing.extractionMethod === 'scanned_requires_ocr') {
       throw new BadRequestError('This page needs a readable source. Upload a clearer PDF.');
     }
+    reviewPremium(existing.extractedFields, req.body.correctedFields);
     const updated = await prisma.$transaction(async (tx) => {
       // Serialize edits and approval on the same job row.
       const lock = await tx.ocrJob.updateMany({

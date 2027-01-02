@@ -1,3 +1,4 @@
+import { reviewPremium } from './premium.js';
 import { ConflictError } from '../../utils/errors.js';
 
 export function checkReview(job, pageCount, versions) {
@@ -6,6 +7,7 @@ export function checkReview(job, pageCount, versions) {
     throw new ConflictError('Review every page before approving this document.');
   }
   job.ocrResults.forEach((page, index) => {
+    reviewPremium(page.extractedFields, page.correctedFields);
     const version = versions[index];
     if (page.pageNumber !== index + 1 || !page.isReviewed || !page.reviewedById ||
         page.approvedDatasetId || !page.rawText.trim() || page.extractionMethod === 'scanned_requires_ocr' ||
