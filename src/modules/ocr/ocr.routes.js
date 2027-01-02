@@ -1,3 +1,5 @@
+import { checkReview } from './review.js';
+import { ConflictError } from '../../utils/errors.js';
 import { Router } from 'express';
 import multer from 'multer';
 import { z } from 'zod';
@@ -123,7 +125,7 @@ router.post(
     if (!req.file) {
       throw new BadRequestError('Please upload a PDF file.');
     }
-    if (!req.file.originalname.toLowerCase().endsWith('.pdf') && req.file.mimetype !== 'application/pdf') {
+    if (req.file.buffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
       throw new BadRequestError('Only PDF documents are supported for OCR extraction.', 'PDF_REQUIRED');
     }
 
@@ -205,7 +207,7 @@ router.patch(
     params: z.object({ resultId: z.string().uuid() }),
     body: z.object({
       correctedFields: z.record(z.any()),
-      rawText: z.string().optional(),
+      updatedAt: z.string().datetime(),
     }),
   }),
   asyncHandler(async (req, res) => {
@@ -213,25 +215,33 @@ router.patch(
       where: { id: req.params.resultId },
       include: { document: true },
     });
-    if (!existing) throw new NotFoundError('OCR result not found');
+    if (!existing || existing.document.deletedAt) throw new NotFoundError('OCR result not found');
     if (!canViewDocument(req.user, existing.document)) {
       throw new ForbiddenError('You do not have access to edit this OCR result');
     }
 
-    const updated = await prisma.ocrResult.update({
-      where: { id: existing.id },
-      data: {
-        correctedFields: req.body.correctedFields,
-        rawText: req.body.rawText ?? existing.rawText,
-        isReviewed: true,
-        reviewedById: req.user.id,
-        reviewedAt: new Date(),
-      },
-    });
-
-    await prisma.ocrJob.update({
-      where: { id: existing.ocrJobId },
-      data: { status: 'REVIEWED' },
+    if (!existing.rawText.trim() || existing.extractionMethod === 'scanned_requires_ocr') {
+      throw new BadRequestError('This page needs a readable source. Upload a clearer PDF.');
+    }
+    const updated = await prisma.$transaction(async (tx) => {
+      // Serialize edits and approval on the same job row.
+      const lock = await tx.ocrJob.updateMany({
+        where: { id: existing.ocrJobId, status: { in: ['COMPLETED', 'REVIEWED'] } },
+        data: { status: 'REVIEWED' },
+      });
+      if (!lock.count) throw new ConflictError('This job cannot be edited.');
+      const changed = await tx.ocrResult.updateMany({
+        where: { id: existing.id, updatedAt: new Date(req.body.updatedAt), approvedDatasetId: null },
+        data: {
+          correctedFields: req.body.correctedFields,
+          isReviewed: true,
+          reviewedById: req.user.id,
+          reviewedAt: new Date(),
+          updatedAt: new Date(Math.max(Date.now(), existing.updatedAt.getTime() + 1)),
+        },
+      });
+      if (!changed.count) throw new ConflictError('Page changed. Reopen the document before editing.');
+      return tx.ocrResult.findUniqueOrThrow({ where: { id: existing.id } });
     });
 
     await activityLogService.logFromRequest(req, {
@@ -254,6 +264,7 @@ router.post(
   validate({
     params: z.object({ id: z.string().uuid() }),
     body: z.object({
+      versions: z.array(z.object({ id: z.string().uuid(), updatedAt: z.string().datetime() })).min(1),
       datasetId: z.string().uuid().optional(),
       datasetName: z.string().min(2).max(160).optional(),
     }),
@@ -279,6 +290,7 @@ router.post(
       throw new BadRequestError('No OCR extraction results are available to approve.');
     }
 
+    checkReview(latestJob, doc.pageCount, req.body.versions);
     const mergedRows = latestJob.ocrResults.map((r) => ({
       page_number: r.pageNumber,
       ...(r.correctedFields || r.extractedFields || {}),
@@ -301,10 +313,19 @@ router.post(
     });
 
     const dataset = await prisma.$transaction(async (tx) => {
+      const claim = await tx.ocrJob.updateMany({
+        where: { id: latestJob.id, status: 'REVIEWED' },
+        data: { status: 'APPROVED' },
+      });
+      if (!claim.count) throw new ConflictError('Job already approved or changed.');
+      const current = await tx.ocrResult.findMany({
+        where: { ocrJobId: latestJob.id }, orderBy: { pageNumber: 'asc' },
+      });
+      checkReview({ ...latestJob, ocrResults: current }, doc.pageCount, req.body.versions);
       let targetDataset;
       if (req.body.datasetId) {
         targetDataset = await tx.dataset.findUnique({ where: { id: req.body.datasetId } });
-        if (!targetDataset) throw new NotFoundError('Target dataset not found');
+        if (!targetDataset || targetDataset.deletedAt || targetDataset.ownerId !== req.user.id || (doc.isPrivate && !targetDataset.isPrivate)) throw new NotFoundError('Target dataset not found');
       } else {
         targetDataset = await tx.dataset.create({
           data: {
@@ -343,13 +364,9 @@ router.post(
         });
       }
 
-      await tx.ocrJob.update({
-        where: { id: latestJob.id },
-        data: { status: 'APPROVED' },
-      });
       await tx.ocrResult.updateMany({
         where: { ocrJobId: latestJob.id },
-        data: { approvedDatasetId: targetDataset.id, isReviewed: true, reviewedById: req.user.id, reviewedAt: new Date() },
+        data: { approvedDatasetId: targetDataset.id },
       });
 
       return targetDataset;
