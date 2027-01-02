@@ -15,3 +15,21 @@ it('does not reuse a number even if its row is archived', () => {
 it('prevents changes to generated fields', () => {
   expect(() => protectNumbers([{key:'ref',stats:{sequence:suggest(['1','2'])}}],{ref:'2'},{ref:'3'})).toThrow();
 });
+
+import { projectPolicy } from '../../src/modules/ocr/projectPolicy.js';
+const columns = ['Policy No.', 'Name','Vehicle R. No.', 'Net Amount','Total Amount','Serial'].map((displayName,i) =>
+  ({id:'c'+i,key:'custom_'+i,displayName,dataType:'text'}));
+columns[5].stats = {sequence:suggest(['M-4999','M-5000'])};
+const fields = {'Policy Number':'000741','Insured Name':'Demo','Vehicle Registration':'ZZ','Net Premium':'12000','Gross Premium':'14160',CGST:'1080',SGST:'1080'};
+const pages = [1,2].map(pageNumber => ({pageNumber, correctedFields:fields}));
+it('maps repeated pages once to the imported keys and previews numbering', () => {
+  const result = projectPolicy(columns,pages,{});
+  expect(result.row).toEqual({custom_0:'000741',custom_1:'Demo',custom_2:'ZZ',custom_3:'12000',custom_4:'14160',custom_5:'M-5001'});
+  expect(result.input.custom_5).toBeUndefined();
+});
+it('blocks conflicting pages', () => {
+  expect(() => projectPolicy(columns,[...pages,{correctedFields:{'Policy Number':'000742'}}],{})).toThrow();
+});
+it('rejects assignment to a generated column', () => {
+  expect(() => projectPolicy(columns,pages,{'Insured Name':'c5'})).toThrow();
+});
