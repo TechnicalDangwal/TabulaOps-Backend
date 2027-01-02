@@ -198,7 +198,8 @@ export function requirePermission(permissionCode) {
     if (!req.user) {
       return next(new UnauthorizedError('Authentication required', 'UNAUTHORIZED'));
     }
-    if (!hasPermission(req.user, permissionCode)) {
+    const datasetId = req.params.datasetId ?? (req.baseUrl.endsWith('/datasets') ? req.params.id : null);
+    if (!hasPermission(req.user, permissionCode, datasetId)) {
       return next(new ForbiddenError(`Missing required permission: ${permissionCode}`, 'PERMISSION_DENIED'));
     }
     return next();

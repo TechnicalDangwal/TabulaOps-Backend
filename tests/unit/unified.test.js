@@ -58,3 +58,11 @@ it('retains row numbers in Sheets values', () => {
 it('treats calendar dates as day first', () => {
   expect(coerceCellValue('10/02/2027','date')).toBe('2027-02-10');
 });
+it('uses owner-confirmed custom mappings without reusing a generated field', () => {
+  const evidence = [{pageNumber:1,correctedFields:{'Custom ref':'000741'}}];
+  const saved = [{label:'Custom ref',columnId:'c0'}];
+  const result = projectPolicy(columns,evidence,{},saved);
+  expect(result.identity).toEqual({key:'custom_0',value:'000741'});
+  expect(projectPolicy(columns,evidence,{'Custom ref':''},saved).input).toEqual({});
+  expect(projectPolicy(columns,evidence,{},[{label:'Custom ref',columnId:'c5'}]).input).toEqual({});
+});

@@ -16,7 +16,7 @@ function meaning(label) {
   return aliases.find(group => group.some(item => normalize(item) === key))?.[0] ?? key;
 }
 
-export function projectPolicy(columns,pages,overrides) {
+export function projectPolicy(columns,pages,overrides,saved = []) {
   const fields = new Map();
   const facts = new Map();
   for (const page of pages) {
@@ -31,6 +31,7 @@ export function projectPolicy(columns,pages,overrides) {
       fields.get(label).pages.push(page.pageNumber);
     }
   }
+  let identity = null;
   const input = {};
   const row = {};
   const missing = [];
@@ -39,7 +40,8 @@ export function projectPolicy(columns,pages,overrides) {
     const fact = meaning(field.label);
     if (['net premium','gross premium','cgst','sgst','utgst','igst','gst','totalgst'].includes(fact)) financial[fact] = field.value;
     const matches = columns.filter(c => !c.stats?.sequence && [c.displayName,c.originalName].some(n => n && meaning(n) === fact));
-    const id = Object.hasOwn(overrides,field.label) ? overrides[field.label] : matches.length === 1 ? matches[0].id : '';
+    const prior = saved.find(m => m.label === field.label && columns.some(c => c.id === m.columnId && !c.stats?.sequence));
+    const id = Object.hasOwn(overrides,field.label) ? overrides[field.label] : prior?.columnId ?? (matches.length === 1 ? matches[0].id : '');
     field.columnId = id;
     if (!id) continue;
     const col = columns.find(c => c.id === id);
@@ -48,6 +50,9 @@ export function projectPolicy(columns,pages,overrides) {
     if (col.dataType === 'number' && !/^[+-]?[\d,]+(?:\.\d+)?$/.test(String(field.value).replace(/^(?:₹|INR)\s*/i,''))) {
       throw new BadRequestError('Expected a number for ' + col.displayName);
     }
+    if (fact === 'policy number' || meaning(col.displayName) === 'policy number') {
+      identity = {key:col.key,value:String(field.value).trim()};
+    }
     input[col.key] = field.value;
   }
   for (const col of columns) {
@@ -55,5 +60,5 @@ export function projectPolicy(columns,pages,overrides) {
     else if (Object.hasOwn(input,col.key)) row[col.key] = input[col.key];
     else if (col.isRequired) missing.push(col.displayName);
   }
-  return {fields:[...fields.values()], input, row, missing, premium:reconcile(financial)};
+  return {identity,fields:[...fields.values()], input, row, missing, premium:reconcile(financial)};
 }
