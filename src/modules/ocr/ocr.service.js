@@ -109,7 +109,17 @@ export const ocrService = {
 
         await tx.document.update({
           where: { id: documentId },
-          data: { status: 'READY', pageCount: extraction.pageCount },
+          data: {
+            status: 'READY', pageCount: extraction.pageCount,
+            metadata: {
+              ...document.metadata,
+              scanEvidence: extraction.pages.filter(p => p.evidence).map(p => ({
+                pageNumber:p.pageNumber, version:p.evidence.version,
+                unreadLines:p.evidence.unreadLines, height:p.evidence.height,
+                regions:p.evidence.lines.map(({label,y,bottom}) => ({label,y,bottom})),
+              })),
+            },
+          },
         });
       });
 

@@ -43,11 +43,13 @@ export class EmbeddedPdfOcrProvider extends OcrProviderInterface {
     for (let i = 0; i < pageCount; i++) {
       const embedded = pageTexts[i] || '';
       const needsScan = embedded.length <= 10;
-      const rawText = needsScan ? await scanPage(buffer, i) : embedded;
+      const scan = needsScan ? await scanPage(buffer, i) : null;
+      const rawText = scan?.rawText ?? embedded;
       const { fields, tables } = extractStructuredFieldsFromText(rawText);
       pages.push({
         pageNumber: i + 1, rawText,
-        method: needsScan ? 'local_vision' : 'embedded_text',
+        method: scan?.method ?? 'embedded_text',
+        evidence: scan?.evidence,
         confidence: null,
         extractedFields: fields,
         extractedTables: tables,

@@ -84,3 +84,17 @@ it('suggests arbitrary vehicle columns from consistent values without auto-appro
   expect(p.fields[0].suggestion).toBe('a');
   expect(p.unresolved).toEqual(['Vehicle Registration']);
 });
+
+it('requires a choice for two equivalent headers and preserves dataset-specific decisions', () => {
+  const cols = [{id:'x',key:'one',displayName:'Grahak Naam'},{id:'y',key:'two',displayName:'Customer Name'}];
+  const source = [{pageNumber:1,correctedFields:{'Insured Name':'Nila Demo'}}];
+  expect(projectPolicy(cols,source,{}).unresolved).toEqual(['Insured Name']);
+  expect(projectPolicy(cols,source,{},[{label:'Name',columnId:'y',header:'Customer Name'}]).input).toEqual({two:'Nila Demo'});
+  expect(projectPolicy(cols,source,{},[{label:'Name',columnId:'y',header:'Old name'}]).unresolved).toHaveLength(1);
+});
+it('does not guess an amount basis from numbers alone', () => {
+  const p = projectPolicy([{id:'x',key:'v',displayName:'Amount',dataType:'number'}],
+    [{pageNumber:1,correctedFields:{'Total Payable':'14160'}}],{},[],{v:[11800,15150,8300]});
+  expect(p.unresolved).toEqual(['Total Payable']);
+  expect(p.input).toEqual({});
+});
